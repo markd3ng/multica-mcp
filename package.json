@@ -1,6 +1,6 @@
 {
   "name": "multica-mcp",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,7 +10,8 @@
     "test": "node --test",
     "dev": "wrangler dev",
     "build": "wrangler deploy --dry-run --outdir dist",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test:runtime": "node scripts/runtime-check.mjs"
   },
   "dependencies": {
     "agents": "0.31.0",

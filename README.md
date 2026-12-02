@@ -6,7 +6,7 @@ An API-first, self-hosted, read-only gateway for [Multica](https://multica.ai), 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Skyline-Gazer/Multica-MCP)
 
-**Experimental v0.2.2 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
+**Experimental v0.2.3 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
 
 ## Architecture
 
@@ -153,6 +153,7 @@ cd Multica-MCP
 npm install
 npm test
 npm run build
+npm run test:runtime
 umask 077
 cp .dev.vars.example .dev.vars
 # Edit .dev.vars privately, replacing all placeholders.
@@ -165,7 +166,7 @@ For manual deployment, authenticate Wrangler (`npx wrangler login`), configure t
 
 ## Security model
 
-- GET-only operation allowlist, fixed HTTPS upstream origin and no redirect following.
+- GET-only operation allowlist, fixed HTTPS upstream origin and manual redirect rejection (compatible with Workers runtime).
 - Dedicated client bearer secret, no anonymous fallback, no browser-origin access; missing or invalid configuration fails closed.
 - Single configured workspace and project; issue-specific operations verify membership before and after reading subresources.
 - Upstream requests have a 12-second timeout and 512 KiB response cap per request. Known credential fields and configured secret strings are filtered; arbitrary sensitive content cannot be reliably sanitized.
@@ -181,6 +182,7 @@ See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
 - [x] Optional MCP compatibility using the same core
 - [x] Cloudflare deploy template and secret discovery metadata
 - [x] Mock-based tests for authorization, scope and bounded responses
+- [ ] Confirm native Workers runtime regression test in CI (mocked upstream HTTP; no live credentials)
 - [ ] Verify v0.2.0 CI and live API/transport interoperability
 - [ ] Committed dependency lockfile and reproducible install
 - [ ] Live API, pagination and thread validation

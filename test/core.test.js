@@ -19,7 +19,7 @@ test("bearer secret must be exact",async()=>{
 test("fixed origin, GET only, workspace pin, checks before and after subresource",async()=>{
   const calls=[];
   const r=await execute("get_issue_comments",{issue_id:I},env,async(u,o)=>{
-    calls.push(u.pathname);assert.equal(u.origin,"https://api.multica.ai");assert.equal(o.method,"GET");assert.equal(o.redirect,"error");assert.equal(o.headers["X-Workspace-ID"],W);
+    calls.push(u.pathname);assert.equal(u.origin,"https://api.multica.ai");assert.equal(o.method,"GET");assert.equal(o.redirect,"manual");assert.equal(o.headers["X-Workspace-ID"],W);
     return json(calls.length===2?[{body:"test"}]:issue);
   });
   assert.deepEqual(calls,["/api/issues/"+I,"/api/issues/"+I+"/comments","/api/issues/"+I]);assert.equal(r.data[0].body,"test");
@@ -60,4 +60,8 @@ test("workspace slug uses native slug header and keeps project scope",async()=>{
    return json(issue);
  });
  for(const invalid of ["replace-me","https://example.test/team","team/other","team\nother"," "])assert.equal(configured({...env,MULTICA_WORKSPACE_ID:invalid}),false);
+});
+
+test("upstream redirects are refused and never followed",async()=>{
+ let n=0;await assert.rejects(execute("get_issue",{issue_id:I},env,async(u,o)=>{n++;assert.equal(o.redirect,"manual");return new Response(null,{status:302,headers:{Location:"https://example.invalid/secret"}});}),/Upstream redirect refused/);assert.equal(n,1);
 });

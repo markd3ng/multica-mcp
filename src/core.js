@@ -1,4 +1,6 @@
 const BASE = "https://api.multica.ai";
+// Keep the Workers native fetch receiver; do not pass a detached native function.
+export const workerFetch = (input, init) => globalThis.fetch(input, init);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const operations = Object.freeze({
   list_projects: "/api/projects",
@@ -59,12 +61,14 @@ async function readUpstream(env,fetcher,path,params={}) {
     const url=new URL(path,BASE);
     for (const [k,v] of Object.entries(params)) url.searchParams.set(k,String(v));
     let res;
-    try { res=await fetcher(url,{method:"GET",redirect:"error",headers:{
+    try { res=await fetcher(url,{method:"GET",redirect:"manual",headers:{
       Authorization:"Bearer "+env.MULTICA_PAT,[isId(env.MULTICA_WORKSPACE_ID)?"X-Workspace-ID":"X-Workspace-Slug"]:env.MULTICA_WORKSPACE_ID,
       Accept:"application/json","Cache-Control":"no-store"
     },signal:AbortSignal.timeout(12000)}); } catch(e) {
       fail(e?.name==="TimeoutError"||e?.name==="AbortError"?"Upstream timeout":"Upstream transport failed");
     }
+    // Manual mode is supported across Workers compatibility dates. Never follow redirects.
+    if (res.status >= 300 && res.status < 400) fail("Upstream redirect refused");
     if (!res.ok) fail("Multica API HTTP "+res.status);
     const reader=res.body?.getReader();
     if (!reader) fail("Missing upstream body");
@@ -90,10 +94,10 @@ export function upstreamError(e) {
   const msg=e?.message??"";
   const match=/^Multica API HTTP (\d{3})$/.exec(msg);
   if(match)return {error:"upstream_http_error",upstream_status:Number(match[1])};
-  const codes={"Upstream timeout":"upstream_timeout","Upstream transport failed":"upstream_transport_error","Upstream body read failed":"upstream_body_read_error","Invalid upstream JSON":"upstream_invalid_json","Missing upstream body":"upstream_missing_body","Unsupported upstream list shape; qualification required":"upstream_unsupported_shape","Upstream response exceeds 512 KiB; use narrower query":"upstream_response_too_large"};
+  const codes={"Upstream redirect refused":"upstream_redirect_refused","Upstream timeout":"upstream_timeout","Upstream transport failed":"upstream_transport_error","Upstream body read failed":"upstream_body_read_error","Invalid upstream JSON":"upstream_invalid_json","Missing upstream body":"upstream_missing_body","Unsupported upstream list shape; qualification required":"upstream_unsupported_shape","Upstream response exceeds 512 KiB; use narrower query":"upstream_response_too_large"};
   return {error:codes[msg]??"upstream_failure"};
 }
-export async function probeUpstream(env,fetcher=fetch) {
+export async function probeUpstream(env,fetcher=workerFetch) {
   if(!configured(env))fail("Adapter not configured");
   const probes={};
   try {await readUpstream(env,fetcher,"/api/me");probes.account={status:"PASS"};}
@@ -106,7 +110,7 @@ export async function probeUpstream(env,fetcher=fetch) {
   }catch(e){probes.projects={status:"FAIL",...upstreamError(e)};}
   return probes;
 }
-export async function execute(name, args, env, fetcher=fetch) {
+export async function execute(name, args, env, fetcher=workerFetch) {
   if (!Object.hasOwn(operations,name)) fail("Unknown tool");
   if (!configured(env)) fail("Adapter not configured");
   const project=env.MULTICA_PROJECT_ID.toLowerCase();
