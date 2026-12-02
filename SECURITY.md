@@ -7,3 +7,5 @@ Report suspected vulnerabilities privately using GitHub's private vulnerability 
 Known gaps: live API contract qualification, atomic upstream scope enforcement, complete data minimization, standard OAuth, and independent security review. Mock tests alone are not a production security audit.
 
 Both REST and MCP share the same bearer credential and upstream scope checks. Compact views minimize selected data; they are not a privacy boundary. Full responses remain explicitly available to the same trusted client. Do not expose this gateway to untrusted clients. Disable MCP with ENABLE_MCP=false if unused.
+
+Reference URLs are HMAC-signed, expire after 15 minutes and require the same gateway bearer on redemption. They encode non-secret query metadata, not upstream responses; do not publish them. Signature scope includes current PAT, workspace, project and client secret. Redemption revalidates the original query and project membership. No storage or anonymous access. Text formatting does not establish trust in content or remove prompt-injection risk.

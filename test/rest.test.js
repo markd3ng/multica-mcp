@@ -47,7 +47,7 @@ test("subresource membership checked and compact strings bounded",async()=>{
 test("OpenAPI is authenticated and matches registered GET routes",async()=>{
  assert.equal((await handleRest(req("/openapi.json",{headers:{}}),env,failFetch)).status,401);
  const r=await handleRest(req("/openapi.json"),env,failFetch);assert.equal(r.status,200);
- const schema=await r.json();assert.deepEqual(schema,openapi());assert.equal(Object.keys(schema.paths).length,routes.length+1);
+ const schema=await r.json();assert.deepEqual(schema,openapi());assert.equal(Object.keys(schema.paths).length,routes.length+2);
  for(const route of routes)assert.deepEqual(Object.keys(schema.paths["/api/v1"+route.path]),["get"]);
 });
 
@@ -55,7 +55,7 @@ test("diagnostics bypasses upstream config failure only after valid client authe
  const broken={...env,MULTICA_PAT:"invalid-secret",MULTICA_PROJECT_ID:"wrong-project"};
  const r=await handleRest(req("/api/v1/diagnostics"),broken,failFetch);
  assert.equal(r.status,200);
- const j=await r.json();assert.equal(j.configured,false);assert.equal(j.upstream,"NOT_TESTED");assert.equal(j.version,"0.2.4");
+ const j=await r.json();assert.equal(j.configured,false);assert.equal(j.upstream,"NOT_TESTED");assert.equal(j.version,"0.3.0");
  assert.deepEqual(j.configuration,{MULTICA_PAT:"INVALID_FORMAT",MULTICA_WORKSPACE_ID:"VALID_FORMAT",MULTICA_PROJECT_ID:"INVALID_FORMAT",MCP_ACCESS_TOKEN:"VALID_FORMAT"});
  assert.ok(!JSON.stringify(j).includes(broken.MULTICA_PAT));assert.ok(!JSON.stringify(j).includes(env.MCP_ACCESS_TOKEN));
  assert.equal((await handleRest(req("/api/v1/diagnostics",{headers:{}}),broken,failFetch)).status,401);
@@ -113,4 +113,56 @@ test("malformed active-task envelopes fail closed, foreign issue denied before t
  let n=0;
  const denied=await handleRest(req(path),env,async()=>{n++;return Response.json({...issue,project_id:W});});
  assert.equal(denied.status,403);assert.equal(n,1);
+});
+
+test("format negotiation preserves scope, metadata and default JSON",async()=>{
+ for(const [format,type] of [["md","text/markdown"],["txt","text/plain"],["tsv","text/tab-separated-values"]]){
+  const r=await handleRest(req("/api/v1/issues?format="+format+"&fields=identifier,title,status"),env,list);
+  assert.equal(r.status,200);assert.ok(r.headers.get("content-type").startsWith(type));
+  const body=await r.text();assert.match(body,/ABC-1/);assert.match(body,/blocked/);assert.match(body,/observed/);assert.match(body,/pagination/);assert.ok(!body.includes(issue.description));
+ }
+ const r=await handleRest(req("/api/v1/issues?format=md&view=full"),env,list);
+ assert.match(await r.text(),/private long description/);
+ for(const q of ["format=html","delivery=public","format=md&format=txt","delivery=reference&project_id="+W,"delivery=reference&view=full&fields=title"])
+  assert.equal((await handleRest(req("/api/v1/issues?"+q),env,failFetch)).status,400);
+});
+test("reference creation performs no upstream calls and redemption is live",async()=>{
+ const r=await handleRest(req("/api/v1/issues?format=tsv&fields=identifier,title,status&limit=1&delivery=reference"),env,failFetch);
+ assert.equal(r.status,200);const j=await r.json();
+ assert.equal(j.summary.observation,"NOT_FETCHED");assert.equal(j.resource.expires_in,900);assert.match(j.resource.url,/\.tsv$/);
+ assert.ok(!JSON.stringify(j).includes(env.MULTICA_PAT));assert.ok(!JSON.stringify(j).includes(env.MCP_ACCESS_TOKEN));
+ let n=0;const get=async u=>{assert.equal(u.searchParams.get("limit"),"1");return Response.json({issues:[{...issue,title:"revision-"+(++n)}]});};
+ for(let i=1;i<=2;i++){const x=await handleRest(req(j.resource.url),env,get);assert.equal(x.status,200);assert.match(await x.text(),new RegExp("revision-"+i));}
+ assert.equal(n,2);
+});
+test("reference auth, tamper, extension, expiry, scope rotation and method enforcement",async()=>{
+ const {issueReference}=await import("../src/delivery.js");
+ const ref=(await issueReference("/api/v1/issues","format=md&delivery=inline","md",env)).path;
+ assert.equal((await handleRest(req(ref,{headers:{}}),env,failFetch)).status,401);
+ assert.equal((await handleRest(req(ref,{method:"POST"}),env,failFetch)).status,405);
+ assert.equal((await handleRest(req(ref+"?limit=1"),env,failFetch)).status,400);
+ assert.equal((await handleRest(req(ref.replace(/\.md$/,".txt")),env,failFetch)).status,400);
+ const parts=ref.split(".");parts[1]=(parts[1][0]==="a"?"b":"a")+parts[1].slice(1);
+ assert.equal((await handleRest(req(parts.join(".")),env,failFetch)).status,400);
+ assert.equal((await handleRest(req(ref),{...env,MULTICA_PROJECT_ID:W},failFetch)).status,400);
+ assert.equal((await handleRest(req(ref),{...env,MULTICA_PAT:"mul_other_dummy_only"},failFetch)).status,400);
+ const expired=(await issueReference("/api/v1/issues","format=md&delivery=inline","md",env,Math.floor(Date.now()/1000)-901)).path;
+ assert.equal((await handleRest(req(expired),env,failFetch)).status,410);
+});
+test("reference redemption cannot bypass issue membership or accept arbitrary URLs",async()=>{
+ const r=await handleRest(req("/api/v1/issues/"+I+"/comments?format=md&delivery=reference"),env,failFetch);
+ const j=await r.json();let n=0;
+ const denied=await handleRest(req(j.resource.url),env,async()=>{n++;return Response.json({...issue,project_id:W});});
+ assert.equal(denied.status,403);assert.equal(n,1);
+ assert.equal((await handleRest(req("/api/v1/resources/https://evil.test"),env,failFetch)).status,400);
+});
+test("text output escapes untrusted content, preserves long full comments and caps expansion",async()=>{
+ const payload={...issue,title:"=evil|\n<script>",description:"a\n"+String.fromCharCode(96).repeat(4)+"\nb"};
+ const get=async()=>Response.json({issues:[payload]});
+ const md=await (await handleRest(req("/api/v1/issues?format=md"),env,get)).text();
+ assert.ok(!md.includes("<script>"));assert.ok(md.includes("&lt;script&gt;"));
+ const tsv=await (await handleRest(req("/api/v1/issues?format=tsv"),env,get)).text();assert.ok(tsv.includes("'=evil|\\n<script>"));
+ const full=await (await handleRest(req("/api/v1/issues?format=md&view=full"),env,get)).text();assert.ok(full.includes(String.fromCharCode(96).repeat(5)+"text"));
+ const large=await handleRest(req("/api/v1/issues?format=md&view=full"),env,async()=>Response.json({issues:[{...issue,description:"<".repeat(200000)}]}));
+ assert.equal(large.status,502);assert.deepEqual(await large.json(),{error:"response_too_large"});
 });

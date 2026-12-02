@@ -6,7 +6,7 @@ An API-first, self-hosted, read-only gateway for [Multica](https://multica.ai), 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Skyline-Gazer/Multica-MCP)
 
-**Experimental v0.2.4 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
+**Experimental v0.3.0 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
 
 ## Architecture
 
@@ -85,9 +85,31 @@ REST defaults to `view=compact` (allowlisted scalar fields, strings capped at 1,
 
 The OpenAPI document contains supported parameters and operation IDs; provide credentials through your client's secret store. The API does not support writes or arbitrary upstream proxying. REST calls avoid MCP tool discovery overhead, but actual model-token savings depend primarily on returned data and client behavior; no measured savings are claimed.
 
+## Context-efficient delivery
+
+All eight business endpoints accept independent parameters:
+
+| Parameter | Values | Default (REST) |
+| --- | --- | --- |
+| view | compact, full (snapshot compact only) | compact |
+| format | json, md, txt, tsv | json |
+| delivery | inline, reference | inline |
+
+```sh
+curl -fsS -H "Authorization: Bearer $MCP_ACCESS_TOKEN" \
+  "$GATEWAY_URL/api/v1/issues?format=tsv&fields=identifier,title,status"
+ref=$(curl -fsS -H "Authorization: Bearer $MCP_ACCESS_TOKEN" \
+  "$GATEWAY_URL/api/v1/issues?view=full&format=md&delivery=reference" | jq -er '.resource.url')
+curl -fsS -H "Authorization: Bearer $MCP_ACCESS_TOKEN" "$GATEWAY_URL$ref"
+```
+
+Reference issuance validates the query but does not contact Multica. The JSON manifest has a query summary (NOT_FETCHED, not a status snapshot) and a relative signed resource URL, ending in the requested extension. Redemption requires the same bearer token, verifies the 15-minute signature and current configuration, and reruns the original allowlisted query with scope checks. The URL is a signed readable query descriptor, not an opaque file identifier or a public presigned URL. It contains query metadata, not credentials or response bodies. The content is **fresh at redemption**, may differ between reads, and is never stored. Credential or scope changes invalidate existing references. There is no R2, KV, D1, Durable Object, background job or new secret.
+
+For quick status use compact inline data; defer long reports using full Markdown references. Full JSON remains the machine-readable source when exact types, nesting or missing values matter. Text formats preserve observation metadata and page boundaries; compact Markdown is tabular, full Markdown uses record sections with fenced multiline text, TXT uses labeled records, TSV uses escaped scalar cells and comment metadata lines. Text cells use backslash escapes, missing and null markers; TSV adds a leading apostrophe to potentially formula-like strings. They are display formats, not a lossless interchange contract. All REST results are capped at 512 KiB after serialization; narrow queries if necessary. Do not assume generic URL fetchers attach bearer headers. Use authenticated REST or the MCP fetch_resource tool. Fetching an entire deferred document still consumes its content tokens.
+
 ## Connect an MCP client (optional)
 
-Set the Worker variable `ENABLE_MCP=false` to disable the MCP endpoint without affecting REST. MCP retains its existing full redacted result semantics for compatibility; use REST for compact projections. No OAuth-only clients are supported yet.
+Set the Worker variable `ENABLE_MCP=false` to disable the MCP endpoint without affecting REST. MCP retains its full redacted JSON default for compatibility, and now accepts optional view, format, fields and delivery parameters. Use fetch_resource to redeem relative references. No OAuth-only clients are supported yet.
 
 Use the **Streamable HTTP** transport and your actual endpoint. Clients must support sending an Authorization header:
 
@@ -183,7 +205,8 @@ See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
 - [x] Cloudflare deploy template and secret discovery metadata
 - [x] Mock-based tests for authorization, scope and bounded responses
 - [x] Native Workers runtime regression test (mocked upstream HTTP; no live credentials)
-- [ ] Verify v0.2.0 CI and live API/transport interoperability
+- [x] Format negotiation and stateless authenticated reference delivery
+- [ ] Live client interoperability for v0.3.0
 - [ ] Committed dependency lockfile and reproducible install
 - [ ] Live API, pagination and thread validation
 - [ ] End-to-end deployed Worker / client interoperability tests

@@ -1,4 +1,5 @@
 import { authorized, configured, configurationDiagnostics, validClientSecret, execute, isId, upstreamError, probeUpstream, workerFetch } from "./core.js";
+import { formats, deliveries, issueReference, readReference, serialize, contentTypes, byteLength, MAX_BYTES, TTL_SECONDS } from "./delivery.js";
 
 export const routes = Object.freeze([
   {path:"/projects", operation:"list_projects", fields:["id","title","name","status"]},
@@ -25,7 +26,7 @@ export async function guard(request,env,{diagnostics=false}={}) {
 }
 function parseQuery(url,route) {
   const q=url.searchParams;
-  const allowed=new Set(["view","fields",...(route.list?["limit","offset"]:[])]);
+  const allowed=new Set(["view","fields","format","delivery",...(route.list?["limit","offset"]:[])]);
   for(const k of q.keys()) if(!allowed.has(k)||q.getAll(k).length!==1) throw Error("invalid_query");
   const view=q.get("view")??"compact";
   if(!["compact","full"].includes(view))throw Error("invalid_query");
@@ -41,7 +42,9 @@ function parseQuery(url,route) {
       args[key]=+s;
     }
   }
-  return {view,fields,args};
+  const format=q.get("format")??"json",delivery=q.get("delivery")??"inline";
+  if(!formats.includes(format)||!deliveries.includes(delivery))throw Error("invalid_query");
+  return {view,fields,args,format,delivery};
 }
 function selectRecord(record,fields) {
   if(!record||typeof record!=="object"||Array.isArray(record))throw Error("unsupported_compact_shape");
@@ -92,18 +95,22 @@ function compact(data,route,fields) {
 export function openapi() {
   const paths={};
   for(const route of routes) {
-    const parameters=[];
+    const parameters=[{name:"format",in:"query",schema:{type:"string",enum:formats,default:"json"}},{name:"delivery",in:"query",description:"Inline data or authenticated short-lived live query reference (no upstream read until redeemed).",schema:{type:"string",enum:deliveries,default:"inline"}}];
     if(route.path.includes("{issue_id}"))parameters.push({name:"issue_id",in:"path",required:true,schema:{type:"string",format:"uuid"}});
     parameters.push({name:"view",in:"query",schema:{type:"string",enum:route.snapshot?["compact"]:["compact","full"],default:"compact"}},{name:"fields",in:"query",description:"Comma-separated compact scalar fields: "+route.fields.join(", ")+". Not valid with full view.",schema:{type:"string"}});
     if(route.list)parameters.push({name:"limit",in:"query",schema:{type:"integer",minimum:1,maximum:50,default:30}},{name:"offset",in:"query",schema:{type:"integer",minimum:0,maximum:100000,default:0}});
-    paths["/api/v1"+route.path]={get:{operationId:route.snapshot?"project_snapshot":route.operation,summary:route.snapshot?"Page-scoped issue counts and compact issue list":route.operation.replaceAll("_"," "),parameters,responses:{"200":{description:"Read-only observation; completeness and upstream shapes are not certified",content:{"application/json":{schema:{type:"object",required:["source","observed_at","data"],properties:{source:{type:"string"},observed_at:{type:"string",format:"date-time"},data:{},view:{type:"string"}}}}}},"400":{description:"Invalid input"},"401":{description:"Authentication required"},"403":{description:"Access denied"},"405":{description:"Method not allowed"},"502":{description:"Upstream failure or unsupported shape"},"503":{description:"Unavailable"}}}};
+    const representations=Object.fromEntries(Object.values(contentTypes).map(t=>[t.split(";")[0],{schema:t.startsWith("application/json")?{type:"object"}:{type:"string"}}]));
+    const responses={"200":{description:"Inline observation or reference manifest",content:representations}};
+    for(const [status,description] of Object.entries({400:"Invalid input",401:"Authentication required",403:"Access denied",405:"Method not allowed",502:"Upstream failure or unsupported shape",503:"Unavailable"}))responses[status]={description};
+    paths["/api/v1"+route.path]={get:{operationId:route.snapshot?"project_snapshot":route.operation,summary:route.snapshot?"Page-scoped issue counts and compact issue list":route.operation.replaceAll("_"," "),parameters,responses}};
   }
+  paths["/api/v1/resources/{reference}"]={get:{operationId:"fetch_resource",summary:"Redeem an authenticated signed live query reference",parameters:[{name:"reference",in:"path",required:true,schema:{type:"string"},description:"Final path segment from resource.url, including extension."}],responses:{"200":{description:"Fresh data in requested format",content:Object.fromEntries(Object.values(contentTypes).map(t=>[t.split(";")[0],{schema:t.startsWith("application/json")?{type:"object"}:{type:"string"}}]))},"400":{description:"Invalid reference"},"401":{description:"Authentication required"},"403":{description:"Access denied"},"410":{description:"Expired reference"},"502":{description:"Upstream failure"}}}};
   paths["/api/v1/diagnostics"]={get:{operationId:"configuration_diagnostics",summary:"Authenticated configuration checks and optional fixed upstream probes; no secret values",parameters:[{name:"probe",in:"query",schema:{type:"string",enum:["upstream"]}}],responses:{"200":{description:"Local configuration status"},"401":{description:"Authentication required"},"403":{description:"Origin denied"},"503":{description:"Client credential missing or invalid"}}}};
-  return {openapi:"3.1.0",info:{title:"Multica Gateway",version:"0.2.4",description:"Independent read-only gateway; native Multica API/CLI preferred for trusted clients."},servers:[{url:"/"}],security:[{bearerAuth:[]}],components:{securitySchemes:{bearerAuth:{type:"http",scheme:"bearer"}}},paths};
+  return {openapi:"3.1.0",info:{title:"Multica Gateway",version:"0.3.0",description:"Independent read-only gateway; native Multica API/CLI preferred for trusted clients."},servers:[{url:"/"}],security:[{bearerAuth:[]}],components:{securitySchemes:{bearerAuth:{type:"http",scheme:"bearer"}}},paths};
 }
 
 export async function handleRest(request,env,fetcher=workerFetch) {
-  const url=new URL(request.url);
+  let url=new URL(request.url);
   const diagnostic=url.pathname==="/api/v1/diagnostics";
   const denied=await guard(request,env,{diagnostics:diagnostic});
   if(denied)return denied;
@@ -112,11 +119,21 @@ export async function handleRest(request,env,fetcher=workerFetch) {
     if(url.search&&url.search!=="?probe=upstream")return error("invalid_query",400);
     const valid=configured(env);
     const upstream=valid&&url.searchParams.get("probe")==="upstream"?await probeUpstream(env,fetcher):"NOT_TESTED";
-    return response({version:"0.2.4",configured:valid,configuration:configurationDiagnostics(env),upstream});
+    return response({version:"0.3.0",configured:valid,configuration:configurationDiagnostics(env),upstream});
   }
   if(url.pathname==="/openapi.json"||url.pathname==="/api/v1/openapi.json")return response(openapi());
   const prefix="/api/v1";
   if(!url.pathname.startsWith(prefix+"/"))return error("not_found",404);
+  let redeemed=false;
+  if(url.pathname.startsWith(prefix+"/resources/")){
+    if(url.search)return error("invalid_query",400);
+    try{
+      const ref=await readReference(url.pathname,env);
+      url=new URL(request.url);url.pathname=ref.path;url.search=ref.query;
+      if(url.searchParams.get("format")!==ref.format||url.searchParams.get("delivery")!=="inline")return error("invalid_reference",400);
+      redeemed=true;
+    }catch(e){return error(e.message==="expired_reference"?"expired_reference":"invalid_reference",e.message==="expired_reference"?410:400);}
+  }
   const path=url.pathname.slice(prefix.length);
   let match, route;
   for(const candidate of routes) {
@@ -132,15 +149,27 @@ export async function handleRest(request,env,fetcher=workerFetch) {
     parsed.args.issue_id=match[1];
   }
   try {
+    if(parsed.delivery==="reference"){
+      if(redeemed)return error("invalid_reference",400);
+      const query=new URLSearchParams(url.searchParams);
+      query.set("format",parsed.format);query.set("delivery","inline");query.sort();
+      const ref=await issueReference(url.pathname,query.toString(),parsed.format,env);
+      return response({source:"multica-cloud",view:parsed.view,delivery:"reference",summary:{operation:route.snapshot?"project_snapshot":route.operation,requested:parsed.args,observation:"NOT_FETCHED"},resource:{url:ref.path,format:parsed.format,expires_at:ref.expires_at,expires_in:TTL_SECONDS,semantics:"live_query_on_read",authentication:"bearer_required"}});
+    }
     const result=await execute(route.operation,parsed.args,env,fetcher);
     const data=parsed.view==="full"?result.data:compact(result.data,route,parsed.fields);
     const body={...result,view:parsed.view,data};
-    if(new TextEncoder().encode(JSON.stringify(body)).byteLength>524288)return error("response_too_large",502);
-    return response(body);
+    const serialized=serialize(body,parsed.format,parsed.fields);
+    if(byteLength(serialized)>MAX_BYTES)return error("response_too_large",502);
+    if(parsed.format==="json")return response(body);
+    return new Response(serialized,{headers:{"Content-Type":contentTypes[parsed.format],"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Referrer-Policy":"no-referrer"}});
+
   } catch(e) {
     const msg=e?.message??"";
     if(msg==="Issue outside allowed project or unsupported shape"||msg==="Unexpected issue project or response shape; refusing data")return error("scope_or_shape_denied",403);
     if(msg==="Multica API HTTP 429")return response({error:"upstream_rate_limited",upstream_status:429},503);
+    if(msg==="response_too_large")return error("response_too_large",502);
+    if(msg==="invalid_reference")return error("invalid_reference",400);
     if(msg==="unsupported_compact_shape")return error("unsupported_compact_shape",502);
     return response(upstreamError(e),502);
   }
