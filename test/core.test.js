@@ -50,3 +50,14 @@ test("upstream errors never echo body",async()=>{
 test("bounded response",async()=>{
   await assert.rejects(execute("get_issue",{issue_id:I},env,async()=>new Response("x".repeat(524289))),/exceeds 512 KiB/);
 });
+
+test("workspace slug uses native slug header and keeps project scope",async()=>{
+ const slugEnv={...env,MULTICA_WORKSPACE_ID:"example-team"};
+ assert.equal(configured(slugEnv),true);
+ await execute("get_issue",{issue_id:I},slugEnv,async(u,o)=>{
+   assert.equal(o.headers["X-Workspace-Slug"],"example-team");
+   assert.equal(o.headers["X-Workspace-ID"],undefined);
+   return json(issue);
+ });
+ for(const invalid of ["replace-me","https://example.test/team","team/other","team\nother"," "])assert.equal(configured({...env,MULTICA_WORKSPACE_ID:invalid}),false);
+});

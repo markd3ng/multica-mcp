@@ -10,13 +10,23 @@ export const operations = Object.freeze({
   get_active_task: "/active-task",
 });
 export const isId = id => typeof id === "string" && UUID.test(id);
+// Workspace slugs are sent to the upstream resolver; project scope stays UUID-pinned.
+export const validClientSecret = value => typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
+const present = value => typeof value === "string" && value.length > 0;
+const workspaceSlug = value => typeof value === "string" && value !== "replace-me" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) && value.length <= 128;
+const status = (value,valid) => !present(value) ? "MISSING" : valid ? "VALID_FORMAT" : "INVALID_FORMAT";
+export function configurationDiagnostics(env) {
+  const workspace=env.MULTICA_WORKSPACE_ID;
+  const distinct=env.MULTICA_PAT!==env.MCP_ACCESS_TOKEN;
+  return {
+    MULTICA_PAT:status(env.MULTICA_PAT,present(env.MULTICA_PAT) && /^mul_[A-Za-z0-9_-]{8,}$/.test(env.MULTICA_PAT) && distinct),
+    MULTICA_WORKSPACE_ID:status(workspace,isId(workspace)||workspaceSlug(workspace)),
+    MULTICA_PROJECT_ID:status(env.MULTICA_PROJECT_ID,isId(env.MULTICA_PROJECT_ID)),
+    MCP_ACCESS_TOKEN:status(env.MCP_ACCESS_TOKEN,validClientSecret(env.MCP_ACCESS_TOKEN)&&distinct)
+  };
+}
 export function configured(env) {
-  return isId(env.MULTICA_WORKSPACE_ID) && isId(env.MULTICA_PROJECT_ID)
-    && typeof env.MULTICA_PAT === "string" && env.MULTICA_PAT.startsWith("mul_")
-    && env.MULTICA_PAT.length >= 12
-    && typeof env.MCP_ACCESS_TOKEN === "string"
-    && /^[0-9a-f]{64}$/i.test(env.MCP_ACCESS_TOKEN)
-    && env.MULTICA_PAT !== env.MCP_ACCESS_TOKEN;
+  return Object.values(configurationDiagnostics(env)).every(v=>v==="VALID_FORMAT");
 }
 export async function authorized(header, secret) {
   if (!/^[0-9a-f]{64}$/i.test(secret ?? "") || !header?.startsWith("Bearer ")) return false;
@@ -54,7 +64,7 @@ export async function execute(name, args, env, fetcher=fetch) {
     const url=new URL(path,BASE);
     for (const [k,v] of Object.entries(params)) url.searchParams.set(k,String(v));
     const res=await fetcher(url,{method:"GET",redirect:"error",headers:{
-      Authorization:"Bearer "+env.MULTICA_PAT,"X-Workspace-ID":env.MULTICA_WORKSPACE_ID,
+      Authorization:"Bearer "+env.MULTICA_PAT,[isId(env.MULTICA_WORKSPACE_ID)?"X-Workspace-ID":"X-Workspace-Slug"]:env.MULTICA_WORKSPACE_ID,
       Accept:"application/json","Cache-Control":"no-store"
     },signal:AbortSignal.timeout(12000)});
     if (!res.ok) fail("Multica API HTTP "+res.status);

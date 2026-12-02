@@ -1,4 +1,4 @@
-import { authorized, configured, execute, isId } from "./core.js";
+import { authorized, configured, configurationDiagnostics, validClientSecret, execute, isId } from "./core.js";
 
 export const routes = Object.freeze([
   {path:"/projects", operation:"list_projects", fields:["id","name","status"]},
@@ -15,11 +15,12 @@ export function response(body,status=200,headers={}) {
   return Response.json(body,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...headers}});
 }
 const error=(code,status,headers)=>response({error:code},status,headers);
-export async function guard(request,env) {
+export async function guard(request,env,{diagnostics=false}={}) {
   if(request.headers.has("Origin")) return error("browser_origin_not_allowed",403);
-  if(!configured(env)) return error("service_not_configured",503);
+  if(!validClientSecret(env.MCP_ACCESS_TOKEN)||env.MCP_ACCESS_TOKEN===env.MULTICA_PAT) return error("service_not_configured",503);
   if(!await authorized(request.headers.get("Authorization"),env.MCP_ACCESS_TOKEN))
     return error("unauthorized",401,{"WWW-Authenticate":"Bearer"});
+  if(!diagnostics&&!configured(env)) return error("service_not_configured",503);
   return null;
 }
 function parseQuery(url,route) {
@@ -91,14 +92,20 @@ export function openapi() {
     if(route.list)parameters.push({name:"limit",in:"query",schema:{type:"integer",minimum:1,maximum:50,default:30}},{name:"offset",in:"query",schema:{type:"integer",minimum:0,maximum:100000,default:0}});
     paths["/api/v1"+route.path]={get:{operationId:route.snapshot?"project_snapshot":route.operation,summary:route.snapshot?"Page-scoped issue counts and compact issue list":route.operation.replaceAll("_"," "),parameters,responses:{"200":{description:"Read-only observation; completeness and upstream shapes are not certified",content:{"application/json":{schema:{type:"object",required:["source","observed_at","data"],properties:{source:{type:"string"},observed_at:{type:"string",format:"date-time"},data:{},view:{type:"string"}}}}}},"400":{description:"Invalid input"},"401":{description:"Authentication required"},"403":{description:"Access denied"},"405":{description:"Method not allowed"},"502":{description:"Upstream failure or unsupported shape"},"503":{description:"Unavailable"}}}};
   }
-  return {openapi:"3.1.0",info:{title:"Multica Gateway",version:"0.2.0",description:"Independent read-only gateway; native Multica API/CLI preferred for trusted clients."},servers:[{url:"/"}],security:[{bearerAuth:[]}],components:{securitySchemes:{bearerAuth:{type:"http",scheme:"bearer"}}},paths};
+  paths["/api/v1/diagnostics"]={get:{operationId:"configuration_diagnostics",summary:"Authenticated local configuration format checks only; no upstream requests or secret values",responses:{"200":{description:"Local configuration status"},"401":{description:"Authentication required"},"403":{description:"Origin denied"},"503":{description:"Client credential missing or invalid"}}}};
+  return {openapi:"3.1.0",info:{title:"Multica Gateway",version:"0.2.1",description:"Independent read-only gateway; native Multica API/CLI preferred for trusted clients."},servers:[{url:"/"}],security:[{bearerAuth:[]}],components:{securitySchemes:{bearerAuth:{type:"http",scheme:"bearer"}}},paths};
 }
 
 export async function handleRest(request,env,fetcher=fetch) {
   const url=new URL(request.url);
-  const denied=await guard(request,env);
+  const diagnostic=url.pathname==="/api/v1/diagnostics";
+  const denied=await guard(request,env,{diagnostics:diagnostic});
   if(denied)return denied;
   if(request.method!=="GET")return error("method_not_allowed",405,{Allow:"GET"});
+  if(diagnostic) {
+    if(url.search)return error("invalid_query",400);
+    return response({version:"0.2.1",configured:configured(env),configuration:configurationDiagnostics(env),upstream:"NOT_TESTED"});
+  }
   if(url.pathname==="/openapi.json"||url.pathname==="/api/v1/openapi.json")return response(openapi());
   const prefix="/api/v1";
   if(!url.pathname.startsWith(prefix+"/"))return error("not_found",404);

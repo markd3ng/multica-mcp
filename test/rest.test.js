@@ -47,6 +47,23 @@ test("subresource membership checked and compact strings bounded",async()=>{
 test("OpenAPI is authenticated and matches registered GET routes",async()=>{
  assert.equal((await handleRest(req("/openapi.json",{headers:{}}),env,failFetch)).status,401);
  const r=await handleRest(req("/openapi.json"),env,failFetch);assert.equal(r.status,200);
- const schema=await r.json();assert.deepEqual(schema,openapi());assert.equal(Object.keys(schema.paths).length,routes.length);
+ const schema=await r.json();assert.deepEqual(schema,openapi());assert.equal(Object.keys(schema.paths).length,routes.length+1);
  for(const route of routes)assert.deepEqual(Object.keys(schema.paths["/api/v1"+route.path]),["get"]);
+});
+
+test("diagnostics bypasses upstream config failure only after valid client authentication",async()=>{
+ const broken={...env,MULTICA_PAT:"invalid-secret",MULTICA_PROJECT_ID:"wrong-project"};
+ const r=await handleRest(req("/api/v1/diagnostics"),broken,failFetch);
+ assert.equal(r.status,200);
+ const j=await r.json();assert.equal(j.configured,false);assert.equal(j.upstream,"NOT_TESTED");assert.equal(j.version,"0.2.1");
+ assert.deepEqual(j.configuration,{MULTICA_PAT:"INVALID_FORMAT",MULTICA_WORKSPACE_ID:"VALID_FORMAT",MULTICA_PROJECT_ID:"INVALID_FORMAT",MCP_ACCESS_TOKEN:"VALID_FORMAT"});
+ assert.ok(!JSON.stringify(j).includes(broken.MULTICA_PAT));assert.ok(!JSON.stringify(j).includes(env.MCP_ACCESS_TOKEN));
+ assert.equal((await handleRest(req("/api/v1/diagnostics",{headers:{}}),broken,failFetch)).status,401);
+ assert.equal((await handleRest(req("/api/v1/issues"),broken,failFetch)).status,503);
+});
+test("diagnostics cannot bypass malformed gateway credential or origin",async()=>{
+ assert.equal((await handleRest(req("/api/v1/diagnostics"),{...env,MCP_ACCESS_TOKEN:"bad"},failFetch)).status,503);
+ assert.equal((await handleRest(req("/api/v1/diagnostics",{headers:{Origin:"https://bad.test",Authorization:"Bearer "+env.MCP_ACCESS_TOKEN}}),env,failFetch)).status,403);
+ assert.equal((await handleRest(req("/api/v1/diagnostics",{method:"POST"}),env,failFetch)).status,405);
+ assert.equal((await handleRest(req("/api/v1/diagnostics?secret=1"),env,failFetch)).status,400);
 });

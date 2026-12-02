@@ -6,7 +6,7 @@ An API-first, self-hosted, read-only gateway for [Multica](https://multica.ai), 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Skyline-Gazer/Multica-MCP)
 
-**Experimental v0.2.0 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
+**Experimental v0.2.1 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
 
 ## Architecture
 
@@ -43,7 +43,7 @@ The Worker is stateless and calls the Multica Cloud API directly. It does not ru
 
 ## Quick deploy
 
-1. Create a dedicated, expiring Multica personal access token in Settings. Obtain the full UUIDs of the workspace and project from Multica (for example, via its CLI list commands; consult installed CLI help).
+1. Create a dedicated, expiring Multica personal access token in Settings. Obtain the workspace slug from its URL (or full workspace UUID), and the full project UUID from Multica (for example, via its CLI list commands; consult installed CLI help).
 2. Generate a **separate** client credential with `openssl rand -hex 32`. Store both credentials in a password manager.
 3. Click **Deploy to Cloudflare** above. Sign in, authorize repository creation/connection and select your Worker name. The deploy template declares four required secrets; enter the values in the setup form, not in Git. If the dashboard does not prompt for them, add them under the Worker's **Settings → Variables and Secrets** as secrets before completing/retrying deployment. Never use plaintext repository variables for credentials.
 4. Accept the default deploy command (`npm run deploy`). When deployment succeeds, copy the actual HTTPS Worker URL ; use `/api/v1/projects` for REST or append `/mcp` for an MCP client.
@@ -52,7 +52,7 @@ The Worker is stateless and calls the Multica Cloud API directly. It does not ru
 | Configuration | Value |
 | --- | --- |
 | `MULTICA_PAT` | Dedicated Multica personal access token |
-| `MULTICA_WORKSPACE_ID` | Allowed workspace UUID |
+| `MULTICA_WORKSPACE_ID` | Allowed workspace slug or UUID |
 | `MULTICA_PROJECT_ID` | Allowed project UUID |
 | `MCP_ACCESS_TOKEN` | Independent 64-character random hexadecimal secret |
 
@@ -78,6 +78,7 @@ curl -fsS -H "Authorization: Bearer $MCP_ACCESS_TOKEN" \
 | /api/v1/issues/{issue_id}/runs | Run history |
 | /api/v1/issues/{issue_id}/usage | Usage |
 | /api/v1/issues/{issue_id}/active-task | Active task |
+| /api/v1/diagnostics | Authenticated local configuration checks (no upstream call) |
 | /openapi.json | Authenticated OpenAPI 3.1 description |
 
 REST defaults to `view=compact` (allowlisted scalar fields, strings capped at 1,000 characters). Use `fields=id,title,status` where those fields are allowed. `view=full` explicitly requests the redacted upstream response; it cannot be combined with `fields`. The snapshot is compact only and reports counts for the **returned page**, never project-wide totals. Unknown query parameters and duplicate keys are rejected. List endpoints accept limit 1–50 and offset 0–100,000. Upstream pagination semantics remain unverified. Compact projections may fail closed on unknown upstream response shapes. Full responses may contain sensitive data even after redaction.
@@ -112,9 +113,21 @@ This is an illustrative configuration; client-specific syntax varies. Use a clie
 | MCP Inspector | Use the local proxy with the bearer header; direct browser Origin requests are blocked |
 | ChatGPT web and other OAuth-only clients | Not supported by this bearer-only version; OAuth and account eligibility are separate requirements |
 
+### Configuration diagnostics
+
+If the gateway returns `503 service_not_configured`, query:
+
+```sh
+curl -sS -H "Authorization: Bearer $MCP_ACCESS_TOKEN" "$GATEWAY_URL/api/v1/diagnostics"
+```
+
+The response reports the version, `configured` and per-variable `MISSING`, `INVALID_FORMAT` or `VALID_FORMAT` status only. It never returns credential values and does not call Multica. `VALID_FORMAT` does not establish that a PAT works or that workspace/project access is granted. If the client bearer secret itself is missing, malformed or reused as the PAT, diagnostics also returns a generic 503; check that secret privately and generate a separate 64-character hex value. Wrong client credentials return 401 if the configured client secret is valid. Workspace slugs are sent as `X-Workspace-Slug`; UUIDs as `X-Workspace-ID`. Project remains UUID-pinned.
+
+For an existing one-click deployment, update the repository actually connected to Workers Builds, then verify the production deployment has the new version. Do not recreate the Worker or overwrite existing secrets unnecessarily.
+
 ### Verify access
 
-An unauthenticated request to a configured REST or MCP endpoint should return HTTP 401. A deployment without valid configuration returns 503; requests carrying a browser Origin header return 403. Use the MCP Inspector or a compatible client to initialize, discover tools, and call `list_projects`. Test a known issue in the configured project, compare its comments/runs/usage with the source system, and verify a foreign project issue is refused. Do not publish raw response logs.
+An unauthenticated request to a configured REST or MCP endpoint should return HTTP 401. A deployment without valid configuration returns 503 after successful client authentication (or if the client credential itself is invalid); requests carrying a browser Origin header return 403. Use the MCP Inspector or a compatible client to initialize, discover tools, and call `list_projects`. Test a known issue in the configured project, compare its comments/runs/usage with the source system, and verify a foreign project issue is refused. Do not publish raw response logs.
 
 ## Tools
 
