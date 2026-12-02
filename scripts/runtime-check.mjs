@@ -9,6 +9,7 @@ const Reply=MFResponse??Response;
 const cfg=JSON.parse(readFileSync("wrangler.jsonc","utf8"));
 const P="11111111-1111-4111-8111-111111111111";
 const key="a".repeat(64);
+const I="33333333-3333-4333-8333-333333333333";
 const bindings={MULTICA_PAT:"mul_test_dummy_only",MULTICA_WORKSPACE_ID:"example-team",MULTICA_PROJECT_ID:P,MCP_ACCESS_TOKEN:key};
 const modules=Object.fromEntries(["scripts/runtime-worker.mjs","src/core.js","src/rest.js"].map(path=>[path,{type:"esm",contents:readFileSync(path,"utf8")}]));
 let projectCalls=0;
@@ -18,6 +19,8 @@ const handler=async request=>{
  calls.push({path:u.pathname,origin:u.origin,method:request.method,auth:request.headers.get("authorization"),slug:request.headers.get("x-workspace-slug")});
  if(u.origin!=="https://api.multica.ai"||request.method!=="GET")return new Reply("unexpected",{status:400});
  const json=x=>new Reply(JSON.stringify(x),{headers:{"content-type":"application/json"}});
+ if(u.pathname==="/api/issues/"+I)return json({id:I,project_id:P});
+ if(u.pathname==="/api/issues/"+I+"/active-task")return json({tasks:[]});
  if(u.pathname==="/api/me")return json({id:"account"});
  if(u.pathname==="/api/projects"){
    if(++projectCalls===1)return json({projects:[{id:P,title:"Example"}]});
@@ -40,7 +43,9 @@ try {
  const redirected=await request("/api/v1/projects");
  assert.equal(redirected.status,502);
  assert.deepEqual(await redirected.json(),{error:"upstream_redirect_refused"});
- assert.deepEqual(calls.map(x=>x.path),["/api/me","/api/projects","/api/projects"]);
+ const inactive=await request("/api/v1/issues/"+I+"/active-task");
+ assert.equal(inactive.status,200);assert.deepEqual((await inactive.json()).data,[]);
+ assert.deepEqual(calls.map(x=>x.path),["/api/me","/api/projects","/api/projects","/api/issues/"+I,"/api/issues/"+I+"/active-task","/api/issues/"+I]);
  assert.ok(calls.every(x=>x.origin==="https://api.multica.ai"&&x.method==="GET"&&x.auth==="Bearer mul_test_dummy_only"&&x.slug==="example-team"));
- console.log("WORKER_RUNTIME_PASS: native fetch, slug header, account/project probe and redirect refusal");
+ console.log("WORKER_RUNTIME_PASS: native fetch, slug header, account/project probe, redirect refusal and empty active-task projection");
 } finally {await mf.dispose();}

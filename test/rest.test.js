@@ -55,7 +55,7 @@ test("diagnostics bypasses upstream config failure only after valid client authe
  const broken={...env,MULTICA_PAT:"invalid-secret",MULTICA_PROJECT_ID:"wrong-project"};
  const r=await handleRest(req("/api/v1/diagnostics"),broken,failFetch);
  assert.equal(r.status,200);
- const j=await r.json();assert.equal(j.configured,false);assert.equal(j.upstream,"NOT_TESTED");assert.equal(j.version,"0.2.3");
+ const j=await r.json();assert.equal(j.configured,false);assert.equal(j.upstream,"NOT_TESTED");assert.equal(j.version,"0.2.4");
  assert.deepEqual(j.configuration,{MULTICA_PAT:"INVALID_FORMAT",MULTICA_WORKSPACE_ID:"VALID_FORMAT",MULTICA_PROJECT_ID:"INVALID_FORMAT",MCP_ACCESS_TOKEN:"VALID_FORMAT"});
  assert.ok(!JSON.stringify(j).includes(broken.MULTICA_PAT));assert.ok(!JSON.stringify(j).includes(env.MCP_ACCESS_TOKEN));
  assert.equal((await handleRest(req("/api/v1/diagnostics",{headers:{}}),broken,failFetch)).status,401);
@@ -90,4 +90,27 @@ test("upstream invalid JSON is distinguishable",async()=>{
 test("probe cannot bypass gateway auth or invalid config",async()=>{
  assert.equal((await handleRest(req("/api/v1/diagnostics?probe=upstream",{headers:{}}),env,failFetch)).status,401);
  const r=await handleRest(req("/api/v1/diagnostics?probe=upstream"),{...env,MULTICA_PAT:"bad"},failFetch);assert.equal((await r.json()).upstream,"NOT_TESTED");
+});
+
+test("live active-task envelope preserves empty and populated arrays",async()=>{
+ const path="/api/v1/issues/"+I+"/active-task";
+ const taskA={id:"task-a",status:"running",started_at:"2026-01-01T00:00:00Z",internal:"private"};
+ const taskB={id:"task-b",status:"queued"};
+ for(const [tasks,expected] of [[[],[]],[[taskA,taskB],[{id:"task-a",status:"running",started_at:taskA.started_at},{id:"task-b",status:"queued"}]]]){
+   let n=0;
+   const r=await handleRest(req(path),env,async u=>{n++;return Response.json(u.pathname.endsWith("/active-task")?{tasks}:issue);});
+   assert.equal(r.status,200);assert.deepEqual((await r.json()).data,expected);assert.equal(n,3);
+ }
+ const full=await handleRest(req(path+"?view=full"),env,async u=>Response.json(u.pathname.endsWith("/active-task")?{tasks:[]}:issue));
+ assert.deepEqual((await full.json()).data,{tasks:[]});
+});
+test("malformed active-task envelopes fail closed, foreign issue denied before task fetch",async()=>{
+ const path="/api/v1/issues/"+I+"/active-task";
+ for(const payload of [{tasks:null},{tasks:{}},{tasks:[null]},{tasks:[{unexpected:true}]},{unknown:[]}]){
+   const r=await handleRest(req(path),env,async u=>Response.json(u.pathname.endsWith("/active-task")?payload:issue));
+   assert.equal(r.status,502);assert.deepEqual(await r.json(),{error:"unsupported_compact_shape"});
+ }
+ let n=0;
+ const denied=await handleRest(req(path),env,async()=>{n++;return Response.json({...issue,project_id:W});});
+ assert.equal(denied.status,403);assert.equal(n,1);
 });

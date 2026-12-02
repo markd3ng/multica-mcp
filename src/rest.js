@@ -72,6 +72,12 @@ function compact(data,route,fields) {
     return envelope;
   }
   if(Array.isArray(data))return data.map(x=>selectRecord(x,fields));
+  // Multica's active-task endpoint returns a tasks array, including an empty array
+  // for inactive issues. Preserve multiplicity and reject malformed envelopes.
+  if(route.operation==="get_active_task"&&data&&Object.hasOwn(data,"tasks")) {
+    if(!Array.isArray(data.tasks))throw Error("unsupported_compact_shape");
+    return data.tasks.map(x=>selectRecord(x,fields));
+  }
   const keys={get_issue_comments:["comments","items","data"],get_issue_runs:["runs","task_runs","items","data"],get_issue_usage:["usage","items","data"],get_active_task:["task","active_task","data"]}[route.operation]??[];
   for(const key of keys) {
     if(!Object.hasOwn(data,key))continue;
@@ -93,7 +99,7 @@ export function openapi() {
     paths["/api/v1"+route.path]={get:{operationId:route.snapshot?"project_snapshot":route.operation,summary:route.snapshot?"Page-scoped issue counts and compact issue list":route.operation.replaceAll("_"," "),parameters,responses:{"200":{description:"Read-only observation; completeness and upstream shapes are not certified",content:{"application/json":{schema:{type:"object",required:["source","observed_at","data"],properties:{source:{type:"string"},observed_at:{type:"string",format:"date-time"},data:{},view:{type:"string"}}}}}},"400":{description:"Invalid input"},"401":{description:"Authentication required"},"403":{description:"Access denied"},"405":{description:"Method not allowed"},"502":{description:"Upstream failure or unsupported shape"},"503":{description:"Unavailable"}}}};
   }
   paths["/api/v1/diagnostics"]={get:{operationId:"configuration_diagnostics",summary:"Authenticated configuration checks and optional fixed upstream probes; no secret values",parameters:[{name:"probe",in:"query",schema:{type:"string",enum:["upstream"]}}],responses:{"200":{description:"Local configuration status"},"401":{description:"Authentication required"},"403":{description:"Origin denied"},"503":{description:"Client credential missing or invalid"}}}};
-  return {openapi:"3.1.0",info:{title:"Multica Gateway",version:"0.2.3",description:"Independent read-only gateway; native Multica API/CLI preferred for trusted clients."},servers:[{url:"/"}],security:[{bearerAuth:[]}],components:{securitySchemes:{bearerAuth:{type:"http",scheme:"bearer"}}},paths};
+  return {openapi:"3.1.0",info:{title:"Multica Gateway",version:"0.2.4",description:"Independent read-only gateway; native Multica API/CLI preferred for trusted clients."},servers:[{url:"/"}],security:[{bearerAuth:[]}],components:{securitySchemes:{bearerAuth:{type:"http",scheme:"bearer"}}},paths};
 }
 
 export async function handleRest(request,env,fetcher=workerFetch) {
@@ -106,7 +112,7 @@ export async function handleRest(request,env,fetcher=workerFetch) {
     if(url.search&&url.search!=="?probe=upstream")return error("invalid_query",400);
     const valid=configured(env);
     const upstream=valid&&url.searchParams.get("probe")==="upstream"?await probeUpstream(env,fetcher):"NOT_TESTED";
-    return response({version:"0.2.3",configured:valid,configuration:configurationDiagnostics(env),upstream});
+    return response({version:"0.2.4",configured:valid,configuration:configurationDiagnostics(env),upstream});
   }
   if(url.pathname==="/openapi.json"||url.pathname==="/api/v1/openapi.json")return response(openapi());
   const prefix="/api/v1";

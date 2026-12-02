@@ -6,7 +6,7 @@ An API-first, self-hosted, read-only gateway for [Multica](https://multica.ai), 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Skyline-Gazer/Multica-MCP)
 
-**Experimental v0.2.3 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
+**Experimental v0.2.4 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
 
 ## Architecture
 
@@ -77,11 +77,11 @@ curl -fsS -H "Authorization: Bearer $MCP_ACCESS_TOKEN" \
 | /api/v1/issues/{issue_id}/comments | Comments |
 | /api/v1/issues/{issue_id}/runs | Run history |
 | /api/v1/issues/{issue_id}/usage | Usage |
-| /api/v1/issues/{issue_id}/active-task | Active task |
+| /api/v1/issues/{issue_id}/active-task | Active tasks; compact `[]` when none |
 | /api/v1/diagnostics | Authenticated local configuration checks (no upstream call) |
 | /openapi.json | Authenticated OpenAPI 3.1 description |
 
-REST defaults to `view=compact` (allowlisted scalar fields, strings capped at 1,000 characters). Use `fields=id,title,status` where those fields are allowed. `view=full` explicitly requests the redacted upstream response; it cannot be combined with `fields`. The snapshot is compact only and reports counts for the **returned page**, never project-wide totals. Unknown query parameters and duplicate keys are rejected. List endpoints accept limit 1–50 and offset 0–100,000. Upstream pagination semantics remain unverified. Compact projections may fail closed on unknown upstream response shapes. Full responses may contain sensitive data even after redaction.
+REST defaults to `view=compact` (allowlisted scalar fields, strings capped at 1,000 characters). Use `fields=id,title,status` where those fields are allowed. `view=full` explicitly requests the redacted upstream response; it cannot be combined with `fields`. The snapshot is compact only and reports counts for the **returned page**, never project-wide totals. Unknown query parameters and duplicate keys are rejected. List endpoints accept limit 1–50 and offset 0–100,000. Upstream pagination semantics remain unverified. Compact projections may fail closed on unknown upstream response shapes. Full responses may contain sensitive data even after redaction. Use full view for complete long comments rather than treating compact previews as complete review evidence. The active-task `tasks` array is projected without collapsing multiple tasks; full view preserves the upstream envelope.
 
 The OpenAPI document contains supported parameters and operation IDs; provide credentials through your client's secret store. The API does not support writes or arbitrary upstream proxying. REST calls avoid MCP tool discovery overhead, but actual model-token savings depend primarily on returned data and client behavior; no measured savings are claimed.
 
@@ -182,7 +182,7 @@ See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
 - [x] Optional MCP compatibility using the same core
 - [x] Cloudflare deploy template and secret discovery metadata
 - [x] Mock-based tests for authorization, scope and bounded responses
-- [ ] Confirm native Workers runtime regression test in CI (mocked upstream HTTP; no live credentials)
+- [x] Native Workers runtime regression test (mocked upstream HTTP; no live credentials)
 - [ ] Verify v0.2.0 CI and live API/transport interoperability
 - [ ] Committed dependency lockfile and reproducible install
 - [ ] Live API, pagination and thread validation
