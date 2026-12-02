@@ -6,7 +6,7 @@ An API-first, self-hosted, read-only gateway for [Multica](https://multica.ai), 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Skyline-Gazer/Multica-MCP)
 
-**Experimental v0.2.1 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
+**Experimental v0.2.2 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
 
 ## Architecture
 
@@ -121,7 +121,7 @@ If the gateway returns `503 service_not_configured`, query:
 curl -sS -H "Authorization: Bearer $MCP_ACCESS_TOKEN" "$GATEWAY_URL/api/v1/diagnostics"
 ```
 
-The response reports the version, `configured` and per-variable `MISSING`, `INVALID_FORMAT` or `VALID_FORMAT` status only. It never returns credential values and does not call Multica. `VALID_FORMAT` does not establish that a PAT works or that workspace/project access is granted. If the client bearer secret itself is missing, malformed or reused as the PAT, diagnostics also returns a generic 503; check that secret privately and generate a separate 64-character hex value. Wrong client credentials return 401 if the configured client secret is valid. Workspace slugs are sent as `X-Workspace-Slug`; UUIDs as `X-Workspace-ID`. Project remains UUID-pinned.
+By default the response reports the version, `configured` and per-variable `MISSING`, `INVALID_FORMAT` or `VALID_FORMAT` status only. It never returns credential values and does not call Multica. `VALID_FORMAT` does not establish that a PAT works or that workspace/project access is granted. To additionally test upstream account authentication and the configured project list, append `?probe=upstream` to the diagnostics URL. This performs at most two fixed GET requests and reports only classified outcomes and upstream HTTP status codes, never upstream response bodies or exception messages. A project not in the returned list may be absent due to pagination, visibility or configuration. Normal REST errors also distinguish upstream HTTP, transport, timeout, body-read and JSON errors. If the client bearer secret itself is missing, malformed or reused as the PAT, diagnostics also returns a generic 503; check that secret privately and generate a separate 64-character hex value. Wrong client credentials return 401 if the configured client secret is valid. Workspace slugs are sent as `X-Workspace-Slug`; UUIDs as `X-Workspace-ID`. Project remains UUID-pinned.
 
 For an existing one-click deployment, update the repository actually connected to Workers Builds, then verify the production deployment has the new version. Do not recreate the Worker or overwrite existing secrets unnecessarily.
 

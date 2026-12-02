@@ -38,7 +38,7 @@ test("foreign issues and malformed data fail closed",async()=>{
  assert.equal((await handleRest(req("/api/v1/issues"),env,async()=>Response.json({issues:[{project_id:P}]}))).status,502);
 });
 test("upstream error body and secrets not forwarded",async()=>{
- const r=await handleRest(req("/api/v1/issues"),env,async()=>new Response("private", {status:500}));assert.equal(r.status,502);assert.deepEqual(await r.json(),{error:"upstream_failure"});
+ const r=await handleRest(req("/api/v1/issues"),env,async()=>new Response("private", {status:500}));assert.equal(r.status,502);assert.deepEqual(await r.json(),{error:"upstream_http_error",upstream_status:500});
 });
 test("subresource membership checked and compact strings bounded",async()=>{
  let n=0;const r=await handleRest(req("/api/v1/issues/"+I+"/comments"),env,async()=>Response.json(++n===2?{comments:[{id:I,body:"x".repeat(1200),secret:"no"}]}:issue));
@@ -55,7 +55,7 @@ test("diagnostics bypasses upstream config failure only after valid client authe
  const broken={...env,MULTICA_PAT:"invalid-secret",MULTICA_PROJECT_ID:"wrong-project"};
  const r=await handleRest(req("/api/v1/diagnostics"),broken,failFetch);
  assert.equal(r.status,200);
- const j=await r.json();assert.equal(j.configured,false);assert.equal(j.upstream,"NOT_TESTED");assert.equal(j.version,"0.2.1");
+ const j=await r.json();assert.equal(j.configured,false);assert.equal(j.upstream,"NOT_TESTED");assert.equal(j.version,"0.2.2");
  assert.deepEqual(j.configuration,{MULTICA_PAT:"INVALID_FORMAT",MULTICA_WORKSPACE_ID:"VALID_FORMAT",MULTICA_PROJECT_ID:"INVALID_FORMAT",MCP_ACCESS_TOKEN:"VALID_FORMAT"});
  assert.ok(!JSON.stringify(j).includes(broken.MULTICA_PAT));assert.ok(!JSON.stringify(j).includes(env.MCP_ACCESS_TOKEN));
  assert.equal((await handleRest(req("/api/v1/diagnostics",{headers:{}}),broken,failFetch)).status,401);
@@ -66,4 +66,28 @@ test("diagnostics cannot bypass malformed gateway credential or origin",async()=
  assert.equal((await handleRest(req("/api/v1/diagnostics",{headers:{Origin:"https://bad.test",Authorization:"Bearer "+env.MCP_ACCESS_TOKEN}}),env,failFetch)).status,403);
  assert.equal((await handleRest(req("/api/v1/diagnostics",{method:"POST"}),env,failFetch)).status,405);
  assert.equal((await handleRest(req("/api/v1/diagnostics?secret=1"),env,failFetch)).status,400);
+});
+
+test("explicit upstream diagnostic reports account and project checks without bodies",async()=>{
+ const paths=[];
+ const r=await handleRest(req("/api/v1/diagnostics?probe=upstream"),env,async u=>{
+   paths.push(u.pathname);return Response.json(u.pathname==="/api/me"?{email:"private@example.test"}:{projects:[{id:P,title:"private title"}]});
+ });
+ const j=await r.json();assert.deepEqual(paths,["/api/me","/api/projects"]);assert.deepEqual(j.upstream,{account:{status:"PASS"},projects:{status:"PASS"}});assert.ok(!JSON.stringify(j).includes("private"));
+});
+test("upstream diagnostic stops after account authentication failure",async()=>{
+ let n=0;const r=await handleRest(req("/api/v1/diagnostics?probe=upstream"),env,async()=>{n++;return new Response("sensitive",{status:401});});
+ assert.equal(n,1);assert.deepEqual((await r.json()).upstream,{account:{status:"FAIL",error:"upstream_http_error",upstream_status:401},projects:{status:"NOT_TESTED"}});
+});
+test("upstream diagnostic distinguishes workspace failure and transport failure",async()=>{
+ let n=0;const r=await handleRest(req("/api/v1/diagnostics?probe=upstream"),env,async()=>++n===1?Response.json({id:I}):new Response("secret",{status:403}));
+ assert.deepEqual((await r.json()).upstream.projects,{status:"FAIL",error:"upstream_http_error",upstream_status:403});
+ const t=await handleRest(req("/api/v1/projects"),env,async()=>{throw Error("sensitive URL");});assert.deepEqual(await t.json(),{error:"upstream_transport_error"});
+});
+test("upstream invalid JSON is distinguishable",async()=>{
+ const r=await handleRest(req("/api/v1/projects"),env,async()=>new Response("not JSON"));assert.deepEqual(await r.json(),{error:"upstream_invalid_json"});
+});
+test("probe cannot bypass gateway auth or invalid config",async()=>{
+ assert.equal((await handleRest(req("/api/v1/diagnostics?probe=upstream",{headers:{}}),env,failFetch)).status,401);
+ const r=await handleRest(req("/api/v1/diagnostics?probe=upstream"),{...env,MULTICA_PAT:"bad"},failFetch);assert.equal((await r.json()).upstream,"NOT_TESTED");
 });

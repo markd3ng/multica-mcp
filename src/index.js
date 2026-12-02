@@ -15,7 +15,7 @@ const descriptions={
 };
 const safeError=/^(Multica API HTTP \d+|Adapter not configured|Issue outside allowed project or unsupported shape|Unexpected issue project or response shape; refusing data|Unsupported upstream list shape; qualification required|Upstream response exceeds 512 KiB; use narrower query|Expected full issue UUID|Invalid pagination|Invalid upstream JSON|Missing upstream body)$/;
 function serverFor(env){
-  const server=new McpServer({name:"multica-mcp",version:"0.2.1"});
+  const server=new McpServer({name:"multica-mcp",version:"0.2.2"});
   for(const name of Object.keys(operations)){
     const inputSchema=name==="list_projects"?z.object({}).strict():
       name==="list_issues"?z.object({limit:z.number().int().min(1).max(50).optional(),offset:z.number().int().min(0).max(100000).optional()}).strict():

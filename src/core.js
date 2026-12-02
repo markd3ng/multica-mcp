@@ -55,18 +55,16 @@ export function redact(value, secrets=[]) {
   }
   return value;
 }
-export async function execute(name, args, env, fetcher=fetch) {
-  if (!Object.hasOwn(operations,name)) fail("Unknown tool");
-  if (!configured(env)) fail("Adapter not configured");
-  const project=env.MULTICA_PROJECT_ID.toLowerCase();
-  const checkProject=p=>typeof p==="string" && p.toLowerCase()===project;
-  async function get(path, params={}) {
+async function readUpstream(env,fetcher,path,params={}) {
     const url=new URL(path,BASE);
     for (const [k,v] of Object.entries(params)) url.searchParams.set(k,String(v));
-    const res=await fetcher(url,{method:"GET",redirect:"error",headers:{
+    let res;
+    try { res=await fetcher(url,{method:"GET",redirect:"error",headers:{
       Authorization:"Bearer "+env.MULTICA_PAT,[isId(env.MULTICA_WORKSPACE_ID)?"X-Workspace-ID":"X-Workspace-Slug"]:env.MULTICA_WORKSPACE_ID,
       Accept:"application/json","Cache-Control":"no-store"
-    },signal:AbortSignal.timeout(12000)});
+    },signal:AbortSignal.timeout(12000)}); } catch(e) {
+      fail(e?.name==="TimeoutError"||e?.name==="AbortError"?"Upstream timeout":"Upstream transport failed");
+    }
     if (!res.ok) fail("Multica API HTTP "+res.status);
     const reader=res.body?.getReader();
     if (!reader) fail("Missing upstream body");
@@ -79,11 +77,41 @@ export async function execute(name, args, env, fetcher=fetch) {
         if(size>524288){await reader.cancel();fail("Upstream response exceeds 512 KiB; use narrower query");}
         chunks.push(value);
       }
+    } catch(e) {
+      if(e?.message==="Upstream response exceeds 512 KiB; use narrower query")throw e;
+      fail(e?.name==="TimeoutError"||e?.name==="AbortError"?"Upstream timeout":"Upstream body read failed");
     } finally {reader.releaseLock();}
     const all=new Uint8Array(size);let offset=0;
     for(const c of chunks){all.set(c,offset);offset+=c.length;}
     try{return JSON.parse(new TextDecoder().decode(all));}catch{fail("Invalid upstream JSON");}
   }
+// Public diagnostic result is an allowlisted classification, never upstream body or exception text.
+export function upstreamError(e) {
+  const msg=e?.message??"";
+  const match=/^Multica API HTTP (\d{3})$/.exec(msg);
+  if(match)return {error:"upstream_http_error",upstream_status:Number(match[1])};
+  const codes={"Upstream timeout":"upstream_timeout","Upstream transport failed":"upstream_transport_error","Upstream body read failed":"upstream_body_read_error","Invalid upstream JSON":"upstream_invalid_json","Missing upstream body":"upstream_missing_body","Unsupported upstream list shape; qualification required":"upstream_unsupported_shape","Upstream response exceeds 512 KiB; use narrower query":"upstream_response_too_large"};
+  return {error:codes[msg]??"upstream_failure"};
+}
+export async function probeUpstream(env,fetcher=fetch) {
+  if(!configured(env))fail("Adapter not configured");
+  const probes={};
+  try {await readUpstream(env,fetcher,"/api/me");probes.account={status:"PASS"};}
+  catch(e){return {account:{status:"FAIL",...upstreamError(e)},projects:{status:"NOT_TESTED"}};}
+  try {
+    const data=await readUpstream(env,fetcher,"/api/projects");
+    const list=rows(data,"projects");
+    const found=list.some(p=>isId(p?.id)&&p.id.toLowerCase()===env.MULTICA_PROJECT_ID.toLowerCase());
+    probes.projects={status:found?"PASS":"PROJECT_NOT_IN_RETURNED_LIST"};
+  }catch(e){probes.projects={status:"FAIL",...upstreamError(e)};}
+  return probes;
+}
+export async function execute(name, args, env, fetcher=fetch) {
+  if (!Object.hasOwn(operations,name)) fail("Unknown tool");
+  if (!configured(env)) fail("Adapter not configured");
+  const project=env.MULTICA_PROJECT_ID.toLowerCase();
+  const checkProject=p=>typeof p==="string" && p.toLowerCase()===project;
+  const get=(path,params)=>readUpstream(env,fetcher,path,params);
   let data;
   if(name==="list_projects") {
     data=rows(await get("/api/projects"),"projects").filter(p=>checkProject(p?.id));
