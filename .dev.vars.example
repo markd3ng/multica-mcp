@@ -3,3 +3,10 @@ MULTICA_PAT=replace-me
 MULTICA_WORKSPACE_ID=replace-me
 MULTICA_PROJECT_ID=replace-me
 MCP_ACCESS_TOKEN=replace-me
+
+# Optional external OAuth resource server; disabled unless explicitly enabled.
+# ENABLE_OAUTH=true
+# OAUTH_RESOURCE=https://your-worker.example/mcp/oauth
+# OAUTH_ISSUER=https://your-issuer.example/
+# OAUTH_JWKS_URL=https://your-issuer.example/.well-known/jwks.json
+# OAUTH_SUBJECT=owner-subject-from-issuer

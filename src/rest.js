@@ -106,7 +106,7 @@ export function openapi() {
   }
   paths["/api/v1/resources/{reference}"]={get:{operationId:"fetch_resource",summary:"Redeem an authenticated signed live query reference",parameters:[{name:"reference",in:"path",required:true,schema:{type:"string"},description:"Final path segment from resource.url, including extension."}],responses:{"200":{description:"Fresh data in requested format",content:Object.fromEntries(Object.values(contentTypes).map(t=>[t.split(";")[0],{schema:t.startsWith("application/json")?{type:"object"}:{type:"string"}}]))},"400":{description:"Invalid reference"},"401":{description:"Authentication required"},"403":{description:"Access denied"},"410":{description:"Expired reference"},"502":{description:"Upstream failure"}}}};
   paths["/api/v1/diagnostics"]={get:{operationId:"configuration_diagnostics",summary:"Authenticated configuration checks and optional fixed upstream probes; no secret values",parameters:[{name:"probe",in:"query",schema:{type:"string",enum:["upstream"]}}],responses:{"200":{description:"Local configuration status"},"401":{description:"Authentication required"},"403":{description:"Origin denied"},"503":{description:"Client credential missing or invalid"}}}};
-  return {openapi:"3.1.0",info:{title:"Multica Gateway",version:"0.3.0",description:"Independent read-only gateway; native Multica API/CLI preferred for trusted clients."},servers:[{url:"/"}],security:[{bearerAuth:[]}],components:{securitySchemes:{bearerAuth:{type:"http",scheme:"bearer"}}},paths};
+  return {openapi:"3.1.0",info:{title:"Multica Gateway",version:"0.3.1",description:"Independent read-only gateway; native Multica API/CLI preferred for trusted clients."},servers:[{url:"/"}],security:[{bearerAuth:[]}],components:{securitySchemes:{bearerAuth:{type:"http",scheme:"bearer"}}},paths};
 }
 
 export async function handleRest(request,env,fetcher=workerFetch) {
@@ -119,7 +119,7 @@ export async function handleRest(request,env,fetcher=workerFetch) {
     if(url.search&&url.search!=="?probe=upstream")return error("invalid_query",400);
     const valid=configured(env);
     const upstream=valid&&url.searchParams.get("probe")==="upstream"?await probeUpstream(env,fetcher):"NOT_TESTED";
-    return response({version:"0.3.0",configured:valid,configuration:configurationDiagnostics(env),upstream});
+    return response({version:"0.3.1",configured:valid,configuration:configurationDiagnostics(env),upstream});
   }
   if(url.pathname==="/openapi.json"||url.pathname==="/api/v1/openapi.json")return response(openapi());
   const prefix="/api/v1";

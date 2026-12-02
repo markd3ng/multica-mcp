@@ -6,7 +6,7 @@ An API-first, self-hosted, read-only gateway for [Multica](https://multica.ai), 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Skyline-Gazer/Multica-MCP)
 
-**Experimental v0.3.0 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. OAuth and write tools are not implemented. This is an independent community project, not an official Multica or Cloudflare service.
+**Experimental v0.3.1 — trusted single-user deployments only.** See [CI](https://github.com/Skyline-Gazer/Multica-MCP/actions/workflows/ci.yml) for build and mock test results. Live API and client interoperability still require qualification. Optional external OAuth resource-server support is available; write tools remain disabled. This is an independent community project, not an official Multica or Cloudflare service.
 
 ## Architecture
 
@@ -109,7 +109,7 @@ For quick status use compact inline data; defer long reports using full Markdown
 
 ## Connect an MCP client (optional)
 
-Set the Worker variable `ENABLE_MCP=false` to disable the MCP endpoint without affecting REST. MCP retains its full redacted JSON default for compatibility, and now accepts optional view, format, fields and delivery parameters. Use fetch_resource to redeem relative references. No OAuth-only clients are supported yet.
+Set the Worker variable `ENABLE_MCP=false` to disable the MCP endpoint without affecting REST. MCP retains its full redacted JSON default for compatibility, and now accepts optional view, format, fields and delivery parameters. Use fetch_resource to redeem relative references. OAuth-capable clients can use the separate optional /mcp/oauth endpoint described below.
 
 Use the **Streamable HTTP** transport and your actual endpoint. Clients must support sending an Authorization header:
 
@@ -133,7 +133,27 @@ This is an illustrative configuration; client-specific syntax varies. Use a clie
 | Header-capable Streamable HTTP clients | Intended target; live testing required |
 | Claude Code / Cursor / Codex / other CLI clients | Use their remote MCP/header configuration; not certified yet |
 | MCP Inspector | Use the local proxy with the bearer header; direct browser Origin requests are blocked |
-| ChatGPT web and other OAuth-only clients | Not supported by this bearer-only version; OAuth and account eligibility are separate requirements |
+| ChatGPT web and other OAuth clients | Optional external OAuth resource server; account eligibility and live authorization flow must be verified |
+
+### ChatGPT / OAuth (optional)
+
+The existing REST and /mcp bearer interfaces are unchanged. To connect an OAuth-capable MCP client use /mcp/oauth with an external OAuth authorization server. This gateway is **not** an authorization server: the provider owns user login, PKCE S256, client registration (CIMD, DCR or predefined client), code exchange, refresh and revocation. Do not implement a public or unauthenticated fallback.
+
+Configure the provider's dedicated API resource to exactly match the public HTTPS Worker URL plus /mcp/oauth. Enable RFC 8707 resource indicators and the multica:read API permission. Use an RS256-signed JWT access token with issuer, audience, subject, iat, exp and space-separated scope claims. Allow only the intended owner identity; the gateway independently pins the exact subject. Use a provider with MCP-compatible discovery, exact callback allowlisting, and refresh support. A dedicated API identifier must not be shared with OIDC ID-token clients. For example, Auth0 supports MCP resource indicators; configure according to your tenant's available features.
+
+Set these optional Worker variables/secrets:
+
+| Name | Value |
+| --- | --- |
+| ENABLE_OAUTH | true |
+| OAUTH_RESOURCE | https://your-worker.example/mcp/oauth |
+| OAUTH_ISSUER | Exact issuer from provider discovery (including trailing slash if advertised) |
+| OAUTH_JWKS_URL | Provider HTTPS JWKS URL, same origin as issuer |
+| OAUTH_SUBJECT | Exact intended owner's provider subject (store as a secret) |
+
+OAuth stays off unless explicitly enabled. The public discovery endpoint /.well-known/oauth-protected-resource/mcp/oauth exposes only issuer, resource and scope. All MCP requests require a validated access token; anonymous requests receive a 401 discovery challenge. REST and legacy MCP still require the original bearer. Tokens are not passed upstream. There is no new storage binding. JWT access tokens remain valid until expiry unless the owner/configuration is changed; configure short token lifetimes and provider revocation policies.
+
+In ChatGPT Plugins, if your account/workspace offers Add custom MCP server, enter the /mcp/oauth URL, choose OAuth and the provider-supported client registration mode; copy the actual callback URI displayed by ChatGPT to the provider configuration. Install/test the resulting plugin, then verify list_issues with compact TSV, full comments on demand, and fetch_resource. Personal plugin creation does not guarantee remote MCP connection eligibility. See [OpenAI connection requirements](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) and [OAuth integration](https://developers.openai.com/plugins/build/auth). If the connection option is absent, do not weaken authentication. This version does not claim live ChatGPT compatibility.
 
 ### Configuration diagnostics
 
@@ -206,11 +226,12 @@ See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
 - [x] Mock-based tests for authorization, scope and bounded responses
 - [x] Native Workers runtime regression test (mocked upstream HTTP; no live credentials)
 - [x] Format negotiation and stateless authenticated reference delivery
-- [ ] Live client interoperability for v0.3.0
+- [ ] Live client interoperability for v0.3.1
 - [ ] Committed dependency lockfile and reproducible install
 - [ ] Live API, pagination and thread validation
 - [ ] End-to-end deployed Worker / client interoperability tests
-- [ ] Standard MCP OAuth authorization and revocation
+- [x] Optional external OAuth resource server with owner/scope pinning
+- [ ] Live OAuth provider and ChatGPT authorization / refresh qualification
 - [ ] Independent security review before production
 
 Write operations, agent dispatch, cancellation and automation are intentionally out of scope for the first release. Contributions that improve compatibility tests, documentation and security are welcome. Include sanitized reproducible fixtures rather than real credentials or workspace data.
