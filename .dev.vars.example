@@ -1,0 +1,5 @@
+# Replace all placeholders; never commit real credentials.
+MULTICA_PAT=replace-me
+MULTICA_WORKSPACE_ID=replace-me
+MULTICA_PROJECT_ID=replace-me
+MCP_ACCESS_TOKEN=replace-me

@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "multica-mcp",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-02",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "secrets": {
+    "required": [
+      "MULTICA_PAT",
+      "MULTICA_WORKSPACE_ID",
+      "MULTICA_PROJECT_ID",
+      "MCP_ACCESS_TOKEN"
+    ]
+  }
+}

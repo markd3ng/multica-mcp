@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {handleRest,openapi,routes} from "../src/rest.js";
+const P="11111111-1111-4111-8111-111111111111",W="22222222-2222-4222-8222-222222222222",I="33333333-3333-4333-8333-333333333333";
+const env={MULTICA_PROJECT_ID:P,MULTICA_WORKSPACE_ID:W,MULTICA_PAT:"mul_test_dummy_only",MCP_ACCESS_TOKEN:"a".repeat(64)};
+const issue={id:I,project_id:P,identifier:"ABC-1",title:"Example",status:"blocked",description:"private long description",token:"secret"};
+const req=(path,options={})=>new Request("https://example.test"+path,{headers:{Authorization:"Bearer "+env.MCP_ACCESS_TOKEN},...options});
+const failFetch=()=>assert.fail("unexpected upstream request");
+const list=async()=>Response.json({issues:[issue]});
+test("REST default compact allowlist omits body",async()=>{
+ const r=await handleRest(req("/api/v1/issues"),env,list);
+ assert.equal(r.status,200);const j=await r.json();assert.equal(j.view,"compact");assert.equal(j.data.items[0].title,"Example");assert.equal(j.data.items[0].description,undefined);
+});
+test("explicit full retains redacted upstream data",async()=>{
+ const r=await handleRest(req("/api/v1/issues?view=full"),env,list);
+ const j=await r.json();assert.equal(j.data.items[0].description,issue.description);assert.equal(j.data.items[0].token,undefined);
+});
+test("field selection restricted and unknown parameters rejected before fetch",async()=>{
+ for(const q of ["fields=description","fields=title,title","view=full&fields=title","limit=0","limit=1.5","limit=51","offset=-1","project_id="+W,"limit=2&limit=3","view=unknown"])assert.equal((await handleRest(req("/api/v1/issues?"+q),env,failFetch)).status,400);
+ const r=await handleRest(req("/api/v1/issues?fields=id,status"),env,list);assert.deepEqual((await r.json()).data.items,[{id:I,status:"blocked"}]);
+});
+test("page snapshot one upstream read and no project-wide claim",async()=>{
+ let n=0;const r=await handleRest(req("/api/v1/project-snapshot"),env,async()=>{n++;return list();});const j=await r.json();
+ assert.equal(n,1);assert.equal(j.data.scope,"returned_page_only");assert.deepEqual(j.data.counts_on_returned_page,{blocked:1});
+});
+test("REST authentication, origin, config and method enforcement",async()=>{
+ assert.equal((await handleRest(req("/api/v1/issues",{headers:{}}),env,failFetch)).status,401);
+ assert.equal((await handleRest(req("/api/v1/issues",{headers:{Origin:"https://bad.test"}}),env,failFetch)).status,403);
+ assert.equal((await handleRest(req("/api/v1/issues"),{},failFetch)).status,503);
+ for(const method of ["POST","PUT","DELETE","PATCH","HEAD"])assert.equal((await handleRest(req("/api/v1/issues",{method}),env,failFetch)).status,405);
+});
+test("invalid id and arbitrary routes do not reach upstream",async()=>{
+ assert.equal((await handleRest(req("/api/v1/issues/not-a-uuid"),env,failFetch)).status,400);
+ assert.equal((await handleRest(req("/api/v1/me"),env,failFetch)).status,404);
+});
+test("foreign issues and malformed data fail closed",async()=>{
+ assert.equal((await handleRest(req("/api/v1/issues/"+I),env,async()=>Response.json({...issue,project_id:W}))).status,403);
+ assert.equal((await handleRest(req("/api/v1/issues"),env,async()=>Response.json({issues:[{project_id:P}]}))).status,502);
+});
+test("upstream error body and secrets not forwarded",async()=>{
+ const r=await handleRest(req("/api/v1/issues"),env,async()=>new Response("private", {status:500}));assert.equal(r.status,502);assert.deepEqual(await r.json(),{error:"upstream_failure"});
+});
+test("subresource membership checked and compact strings bounded",async()=>{
+ let n=0;const r=await handleRest(req("/api/v1/issues/"+I+"/comments"),env,async()=>Response.json(++n===2?{comments:[{id:I,body:"x".repeat(1200),secret:"no"}]}:issue));
+ const j=await r.json();assert.equal(n,3);assert.equal(j.data[0].body.length,1001);assert.equal(j.data[0].secret,undefined);
+});
+test("OpenAPI is authenticated and matches registered GET routes",async()=>{
+ assert.equal((await handleRest(req("/openapi.json",{headers:{}}),env,failFetch)).status,401);
+ const r=await handleRest(req("/openapi.json"),env,failFetch);assert.equal(r.status,200);
+ const schema=await r.json();assert.deepEqual(schema,openapi());assert.equal(Object.keys(schema.paths).length,routes.length);
+ for(const route of routes)assert.deepEqual(Object.keys(schema.paths["/api/v1"+route.path]),["get"]);
+});
